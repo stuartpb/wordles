@@ -1,0 +1,63 @@
+# Add each new day's Wordle answer to history.json on the data-analysis branch
+# (the website's branch), then redeploy the site.
+#
+# A day is added only when at least two of the public answer archives credited
+# in CREDITS.md agree on its word, and never ahead of today's date in New York.
+# If the word is one the NYT hasn't used before and isn't in wordles.json yet,
+# it is appended to wordles.json and removed from nonwordles.json, on both the
+# data-analysis branch and main.
+#
+# The job fails, and GitHub emails the repository owner, when the archives
+# disagree with no majority, when the history falls more than three days behind,
+# or when an agreed word isn't an accepted Wordle word at all.
+#
+# The whole routine is scripts/daily_update.py, which can also be run by hand:
+#   python scripts/daily_update.py --dry-run
+# Scheduled workflows only run from the default branch, so this file and the
+# script live on main; the script fetches data-analysis itself.
+name: Update the answer history
+
+on:
+  schedule:
+    - cron: '17 13 * * *'   # 8:17 AM New York time (9:17 AM in summer)
+    - cron: '17 22 * * *'   # 5:17 PM New York time, in case an archive was late
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would be added
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # commit the updated files
+  actions: write    # start the Pages workflow afterwards
+
+concurrency:
+  group: update-history
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test the update scripts
+        run: |
+          pip install --quiet 'pytest>=8,<9'
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          cd scripts && python -m pytest -q -p no:cacheprovider .
+
+      # A push made with the workflow's own token doesn't start other workflows,
+      # so the script starts the Pages deploy itself (--deploy).
+      - name: Add new days and redeploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/daily_update.py --deploy ${{ inputs.dry_run && '--dry-run' || '' }}
